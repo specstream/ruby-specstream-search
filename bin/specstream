@@ -1,0 +1,50 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# ruby bin/specstream check                        no key, nothing charged
+# ruby bin/specstream search "EU AI Act guidance"
+# ruby bin/specstream extract https://example.com/page
+# ruby bin/specstream cse|bing|tavily|exa "best crm for startups"
+# ruby bin/specstream lists "hospitals texas"       no key
+# ruby bin/specstream sample /data/hospitals        no key
+require_relative "../lib/specstream"
+
+def titles(items, title, url)
+  Array(items).each_with_index { |it, i| puts "#{i + 1}. #{it[title]}\n   #{it[url]}" }
+end
+
+client = SpecStream::Client.new
+cmd, *rest = ARGV
+q = rest.join(" ")
+begin
+  case cmd
+  when "check", nil
+    dialects = client.dialects
+    puts "API reachable: #{dialects.map { |d| d['name'] }.uniq.size} drop-in APIs on #{dialects.size} routes at #{client.base_url}"
+    dialects.select { |d| %w[google bing tavily exa].include?(d["id"]) }.each do |d|
+      puts format("  %-32s replaces %s", d["name"], d["replaces"])
+    end
+    client.find_lists("nursing homes", limit: 3).each { |l| puts format("  ready list: %9d rows  %s", l["rows"], l["page"]) }
+    puts "SPECSTREAM_API_KEY is not set: search, extract and the drop-in routes need it (Agents & API at https://specstream.ai/workspace)" unless client.api_key
+  when "search" then titles(client.web_search(q)["sources"], "title", "url")
+  when "extract"
+    client.extract(rest).each { |p| puts "# #{p['title']} (#{p['url']}, #{p['status']})\n#{p['text'].to_s[0, 600]}\n\n" }
+  when "cse" then titles(client.google_cse(q)["items"], "title", "link")
+  when "bing" then titles((client.bing(q)["webPages"] || {})["value"], "name", "url")
+  when "tavily" then titles(client.tavily(q)["results"], "title", "url")
+  when "exa" then titles(client.exa(q)["results"], "title", "url")
+  when "lists"
+    client.find_lists(q.empty? ? "hospitals" : q, limit: 10).each { |l| puts format("%9d  %s", l["rows"], l["page"]) }
+  when "sample"
+    page = rest.first || "/data/hospitals"
+    info = client.describe(page)
+    puts "#{info['title']}: #{info['rows']} rows\nhttps://specstream.ai#{page}\n\n"
+    client.sample(page).each { |row| puts row.reject { |_, v| v.to_s.empty? }.first(4).map { |k, v| "#{k}: #{v}" }.join(" | ") }
+  else
+    warn "usage: specstream check | search <q> | extract <url>... | cse|bing|tavily|exa <q> | lists <q> | sample <page>"
+    exit 2
+  end
+rescue SpecStream::Error => e
+  warn e.message
+  exit 1
+end
